@@ -101,7 +101,7 @@ def registered_scene(path, ground_point, support_z):
 
 def add_registered_scene(
     stage, glb_path, ground_point, support_z, cache, camera=None, background_image=None,
-    brightness_scale=1.0,
+    brightness_scale=1.0, root="/World",
 ):
     """Author visual scene geometry in the same world frame as the table collider."""
     from pxr import Sdf, UsdGeom, UsdShade, Vt
@@ -132,7 +132,7 @@ def add_registered_scene(
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
     for index, data in enumerate(meshes):
-        path = f"/World/photogrammetric_scene/mesh_{index}"
+        path = f"{root}/photogrammetric_scene/mesh_{index}"
         mesh = UsdGeom.Mesh.Define(stage, path)
         mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(data["points"]))
         mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(data["indices"]))

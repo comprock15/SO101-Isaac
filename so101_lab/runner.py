@@ -21,6 +21,8 @@ class GPUMonitor:
         self.path, self.gpu = Path(path), gpu
         self.peak_mib = None
         self.total_mib = None
+        self.peak_rss_mib = None
+        self.peak_swap_mib = None
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -29,6 +31,17 @@ class GPUMonitor:
         with self.path.open("w") as out:
             while not self.stop.is_set():
                 try:
+                    status = {}
+                    for line in Path("/proc/self/status").read_text().splitlines():
+                        key, _, value = line.partition(":")
+                        if key in ("VmRSS", "VmHWM", "VmSwap"):
+                            status[key] = float(value.split()[0]) / 1024
+                    self.peak_rss_mib = max(
+                        self.peak_rss_mib or 0, status.get("VmHWM", 0)
+                    )
+                    self.peak_swap_mib = max(
+                        self.peak_swap_mib or 0, status.get("VmSwap", 0)
+                    )
                     value = subprocess.check_output(
                         [
                             "nvidia-smi",
@@ -43,7 +56,12 @@ class GPUMonitor:
                     used, total = [float(x.strip()) for x in value.split(",")[:2]]
                     self.peak_mib = max(self.peak_mib or 0, used)
                     self.total_mib = total
-                    out.write(json.dumps({"time": time.time(), "sample": value}) + "\n")
+                    out.write(json.dumps({
+                        "time": time.time(), "sample": value,
+                        "process_rss_mib": status.get("VmRSS"),
+                        "process_peak_rss_mib": status.get("VmHWM"),
+                        "process_swap_mib": status.get("VmSwap"),
+                    }) + "\n")
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     out.write(
                         json.dumps({"time": time.time(), "error": str(exc)}) + "\n"
@@ -56,7 +74,37 @@ class GPUMonitor:
         self.thread.join(timeout=6)
 
 
+def _serial_episodes(env, cfg, args, policy, output, seeds):
+    for seed in seeds:
+        writer = EpisodeWriter(output / "pending", seed, cfg)
+        try:
+            obs = env.reset(seed)
+            if args.policy == "expert":
+                policy.reset(env.initial_position, obs["state"])
+            else:
+                policy.reset(seed)
+            done = False
+            while not done:
+                action = policy.action(obs)
+                next_obs, done = env.step(action)
+                writer.add(obs, env.last_action, done, env.last_samples)
+                obs = next_obs
+            result = env.result()
+        except Exception as exc:
+            result = {
+                "seed": seed,
+                "success": False,
+                "error": f"{type(exc).__name__}: {exc}",
+                "traceback": traceback.format_exc(),
+            }
+        yield writer, result
+
+
 def run(env, cfg, args, lock):
+    count = getattr(env, "num_envs", 1)
+    if count > 1 and (args.command != "collect" or args.policy != "expert"):
+        raise ValueError("Two environments currently support expert collection only.")
+    started = time.monotonic()
     env.cube_color_variation_enabled = args.command == "evaluate-colors"
     env.lighting_variation_enabled = args.command == "collect"
     output = Path(args.output).resolve()
@@ -77,6 +125,10 @@ def run(env, cfg, args, lock):
     meta = {
         "mode": args.command,
         "policy": args.policy,
+        "num_envs": count,
+        "environment_origins_m": getattr(env, "origins", [[0.0, 0.0, 0.0]]),
+        "episode_schedule": "synchronous_batches" if count > 1 else "serial",
+        "lighting_schedule": "shared_within_batch" if count > 1 else "per_episode",
         "seeds": seeds,
         "config": cfg,
         "config_sha256": fingerprint(cfg),
@@ -129,30 +181,16 @@ def run(env, cfg, args, lock):
                 model_path=getattr(args, "policy_model", None),
             )
             meta["policy_runtime"] = policy.metadata
-        else:
+        elif getattr(env, "num_envs", 1) == 1:
             policy = Expert(env.ik, cfg)
-        for seed in seeds:
-            writer = EpisodeWriter(output / "pending", seed, cfg)
-            try:
-                obs = env.reset(seed)
-                if args.policy == "expert":
-                    policy.reset(env.initial_position, obs["state"])
-                else:
-                    policy.reset(seed)
-                done = False
-                while not done:
-                    action = policy.action(obs)
-                    next_obs, done = env.step(action)
-                    writer.add(obs, env.last_action, done, env.last_samples)
-                    obs = next_obs
-                result = env.result()
-            except Exception as exc:
-                result = {
-                    "seed": seed,
-                    "success": False,
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "traceback": traceback.format_exc(),
-                }
+        if getattr(env, "num_envs", 1) == 2:
+            from .parallel import collect_parallel
+
+            episodes = collect_parallel(env, cfg, seeds, output)
+        else:
+            episodes = _serial_episodes(env, cfg, args, policy, output, seeds)
+        for writer, result in episodes:
+            seed = result["seed"]
             directory = writer.finish(result)
             shutil.move(
                 str(directory),
@@ -182,7 +220,16 @@ def run(env, cfg, args, lock):
             "sample_interval_s": 0.5,
             "includes_other_processes": True,
         }
+        elapsed = time.monotonic() - started
+        meta["wall_time_s"] = elapsed
+        meta["completed_episodes_per_minute"] = len(results) * 60 / elapsed
+        meta["process_memory"] = {
+            "sampled_peak_rss_mib": getattr(monitor, "peak_rss_mib", None),
+            "sampled_peak_swap_mib": getattr(monitor, "peak_swap_mib", None),
+            "includes_child_processes": False,
+        }
         successes = sum(r["success"] for r in results)
+        meta["successful_episodes_per_minute"] = successes * 60 / elapsed
         complete = (
             len(results) == len(seeds)
             and not any(r.get("error") for r in results)

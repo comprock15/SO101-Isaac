@@ -77,6 +77,11 @@ def parser():
             s.add_argument(
                 "--episodes", type=int, default=10 if command == "collect" else 1
             )
+        if command == "collect":
+            s.add_argument(
+                "--num-envs", type=int, choices=(1, 2), default=1,
+                help="Expert collection scenes in one process; episodes is the total count",
+            )
         if command == "scene":
             s.add_argument("--seconds", type=float, default=5)
         if command == "policy-smoke":
@@ -245,6 +250,9 @@ def main(argv=None):
         return 0
     if hasattr(args, "episodes") and args.episodes <= 0:
         raise ValueError("Episode count must be positive.")
+    if (args.command == "collect" and args.num_envs > 1
+            and args.policy != "expert"):
+        raise ValueError("--num-envs 2 currently supports --policy expert only.")
     if args.command == "collect" and args.seed < 10000:
         raise ValueError("Demonstration seeds must start at 10000.")
     if hasattr(args, "output") and args.output.exists():
@@ -283,7 +291,12 @@ def main(argv=None):
         if args.command == "convert":
             print(convert_robot(args.data))
             return 0
-        env = Environment(cfg, args.data)
+        if args.command == "collect" and args.num_envs == 2:
+            from .parallel import ParallelEnvironments
+
+            env = ParallelEnvironments(cfg, args.data)
+        else:
+            env = Environment(cfg, args.data)
         if args.command in ("collect", "evaluate", "evaluate-colors"):
             from .runner import run
 

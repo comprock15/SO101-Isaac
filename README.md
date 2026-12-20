@@ -210,6 +210,41 @@ Task text and exported labels match the selected color. For example, collect
 ./scripts/run-local.sh export --run runs/demos-1000 --dataset runs/lerobot-demos-1000
 ```
 
+### Collect with two environments in one process
+
+The initial joint pose is `robot.home_rad` in `configs/default.json`:
+`[0.0752, -1.7752, 1.4177, 1.2167, 0.1488, 0.8]` radians, ordered as
+shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper.
+It applies to both single and parallel collection.
+
+Expert collection supports `--num-envs 2` (the default remains 1):
+
+```bash
+ACCEPT_EULA=Y ./scripts/run-local.sh collect \
+  --policy expert --num-envs 2 --seed 10050 --episodes 50 \
+  --output "runs/demos-parallel-$(date +%Y%m%d-%H%M%S)"
+```
+
+This produces 50 episodes total, with seeds 10050–10099, in 25 batches.
+One Isaac Sim application and one CPU physics world advance two scenes together.
+Each scene has its own robot, objects, two cameras, contact filters, expert,
+metrics and episode writer. Roots are separated by 20 m (beyond the cameras' 10 m
+far planes) and belong to mutually filtered collision groups. Expert targets and
+recorded physics positions remain in the original local scene coordinates.
+
+Each batch starts and settles both scenes together. A completed scene holds its
+last action while its batch mate finishes; a reset never interrupts an active
+recorded episode. A final odd episode uses one slot. Both scenes share the same
+dome and key light, with lighting selected by the first seed in the batch and
+reported identically in both episode records. Cube sampling remains independent.
+SmolVLA inference and evaluation continue to use one environment.
+
+`run.json` records `num_envs`, environment origins, wall time, episode throughput,
+GPU memory and process RSS/swap peaks. The existing `gpu-memory.jsonl` additionally
+records process RSS/swap samples. Process RAM excludes child processes; GPU
+samples include other GPU clients. Throughput and RAM use need measuring on the
+actual host; two scenes do not imply a guaranteed twofold speedup.
+
 Every episode first records lossless PNG images, the pre-action state, the actual
 rate-limited joint target, timestamp, transition termination, and physics samples.
 Successful collection episodes go into `successes/`; failures go into `failures/`

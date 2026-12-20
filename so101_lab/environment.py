@@ -120,7 +120,10 @@ class Environment:
     Physics advances at a fixed rate and pauses during policy inference.
     """
 
-    def __init__(self, cfg, data_dir):
+    def __init__(
+        self, cfg, data_dir, *, world=None, root="/World", origin=None,
+        defer_initialize=False, shared_lights=None,
+    ):
         from isaacsim.core.api import World
         from isaacsim.core.api.objects import DynamicCuboid, FixedCuboid, VisualCuboid
         from isaacsim.core.api.materials import PhysicsMaterial, PreviewSurface
@@ -130,10 +133,14 @@ class Environment:
         from pxr import UsdLux, UsdPhysics, PhysxSchema, Gf, UsdShade, UsdGeom, Sdf
 
         self.cfg = cfg
+        self.root = root.rstrip("/")
+        self.origin = np.zeros(3) if origin is None else np.asarray(origin, dtype=float)
+        self.owns_world = world is None
+        self.name_prefix = "" if self.root == "/World" else self.root.rsplit("/", 1)[-1] + "_"
         self.visual_variation = cfg.get("visual_variation", {})
         self.brightness_scale = float(self.visual_variation.get("brightness_scale", 1.0))
         self.ik = Kinematics(robot_urdf(data_dir), cfg)
-        self.world = World(
+        self.world = world if world is not None else World(
             stage_units_in_meters=1.0,
             physics_dt=1 / cfg["physics_hz"],
             rendering_dt=1 / cfg["control_hz"],
@@ -143,11 +150,15 @@ class Environment:
         physics = self.world.get_physics_context()
         physics.enable_gpu_dynamics(False)
         physics.set_broadphase_type("MBP")
-        # Publish poses to USD for this small, single-environment CPU scene.
+        # Publish CPU physics poses to USD for rendering all environments.
         physics.enable_fabric(False)
         stage = self.world.stage
+        if self.root != "/World":
+            UsdGeom.Xform.Define(stage, self.root).AddTranslateOp().Set(
+                Gf.Vec3d(*self.origin)
+            )
         material = PhysicsMaterial(
-            "/World/contact_material",
+            f"{self.root}/contact_material",
             static_friction=cfg["contact"]["static_friction"],
             dynamic_friction=cfg["contact"]["dynamic_friction"],
             restitution=0.0,
@@ -155,10 +166,10 @@ class Environment:
         self.support_z = cfg["table"]["center"][2] + cfg["table"]["size"][2] / 2
         self.world.scene.add(
             FixedCuboid(
-                "/World/table",
-                name="table",
+                f"{self.root}/table",
+                name=f"{self.name_prefix}table",
                 size=1,
-                position=np.array(cfg["table"]["center"]),
+                position=self.origin + np.array(cfg["table"]["center"]),
                 scale=np.array(cfg["table"]["size"]),
                 color=np.array(cfg["table"]["color"]),
                 physics_material=material,
@@ -179,6 +190,7 @@ class Environment:
                 camera=scene["camera"],
                 background_image=scene_path.parent.parent / "simulation/background.png",
                 brightness_scale=self.brightness_scale,
+                root=self.root,
             )
             tabletop = next(
                 m["points"] for m in meshes if m["name"] == "planar_tabletop"
@@ -191,11 +203,11 @@ class Environment:
             np.testing.assert_allclose(tabletop[:, 2], self.support_z, atol=1e-5)
             # The textured 3D tabletop receives shadows from both cameras.
             # Its coincident support collider supplies the unchanged plane height.
-            UsdGeom.Imageable(stage.GetPrimAtPath("/World/table")).MakeInvisible()
+            UsdGeom.Imageable(stage.GetPrimAtPath(f"{self.root}/table")).MakeInvisible()
         object_materials = {
             name: PreviewSurface(
-                f"/World/object_materials/{name}",
-                name=f"{name}_material",
+                f"{self.root}/object_materials/{name}",
+                name=f"{self.name_prefix}{name}_material",
                 color=np.array(cfg[name]["color"]),
                 roughness=float(cfg[name].get("roughness", 1.0)),
                 metallic=0.0,
@@ -205,10 +217,10 @@ class Environment:
         # The target is a visual marking; its top is flush with the support surface.
         self.world.scene.add(
             VisualCuboid(
-                "/World/target",
-                name="target",
+                f"{self.root}/target",
+                name=f"{self.name_prefix}target",
                 size=1,
-                position=np.r_[cfg["target"]["center_xy"], self.support_z + 0.0001],
+                position=self.origin + np.r_[cfg["target"]["center_xy"], self.support_z + 0.0001],
                 scale=np.r_[cfg["target"]["size"], 0.0002],
                 color=np.array(cfg["target"]["color"]),
                 visual_material=object_materials["target"],
@@ -216,10 +228,10 @@ class Environment:
         )
         self.cube = self.world.scene.add(
             DynamicCuboid(
-                "/World/cube",
-                name="cube",
+                f"{self.root}/cube",
+                name=f"{self.name_prefix}cube",
                 size=cfg["cube"]["size"],
-                position=np.r_[
+                position=self.origin + np.r_[
                     cfg["cube"]["xy_min"], self.support_z + cfg["cube"]["size"] / 2
                 ],
                 color=np.array(cfg["cube"]["color"]),
@@ -231,16 +243,16 @@ class Environment:
         # A light cube needs enough velocity iterations to settle its table
         # contacts without residual angular jitter after the gripper releases.
         cube_body = PhysxSchema.PhysxRigidBodyAPI.Apply(
-            stage.GetPrimAtPath("/World/cube")
+            stage.GetPrimAtPath(f"{self.root}/cube")
         )
         cube_body.CreateSolverPositionIterationCountAttr(32)
         cube_body.CreateSolverVelocityIterationCountAttr(8)
         asset = convert_robot(data_dir)
-        add_reference_to_stage(str(asset), "/World/robot")
+        add_reference_to_stage(str(asset), f"{self.root}/robot")
         SingleXFormPrim(
-            "/World/robot", translation=np.array(cfg["robot"]["base_position"])
+            f"{self.root}/robot", translation=np.array(cfg["robot"]["base_position"])
         )
-        robot_prim = stage.GetPrimAtPath("/World/robot")
+        robot_prim = stage.GetPrimAtPath(f"{self.root}/robot")
         UsdGeom.Xformable(robot_prim).AddRotateZOp().Set(
             np.degrees(cfg["robot"].get("base_yaw_rad", 0.0))
         )
@@ -250,7 +262,7 @@ class Environment:
             instances = [
                 p
                 for p in stage.Traverse()
-                if str(p.GetPath()).startswith("/World/robot") and p.IsInstance()
+                if str(p.GetPath()).startswith(f"{self.root}/robot") and p.IsInstance()
             ]
             if not instances:
                 break
@@ -259,7 +271,7 @@ class Environment:
         # Override only the printed plastic in the composed scene. Keep the
         # checksum-verified source, converted asset and dark servos unchanged.
         printed_shader = UsdShade.Shader(
-            stage.GetPrimAtPath("/World/robot/Looks/material_a_d_printed/Shader")
+            stage.GetPrimAtPath(f"{self.root}/robot/Looks/material_a_d_printed/Shader")
         )
         printed_color = printed_shader.GetInput("diffuse_color_constant")
         if not printed_color:
@@ -273,7 +285,9 @@ class Environment:
         links = {}
         articulation_path = None
         for prim in stage.Traverse():
-            if str(prim.GetPath()).startswith("/World/robot"):
+            if not str(prim.GetPath()).startswith(self.root + "/"):
+                continue
+            if str(prim.GetPath()).startswith(f"{self.root}/robot"):
                 if prim.HasAPI(UsdPhysics.RigidBodyAPI):
                     links[prim.GetName()] = str(prim.GetPath())
                     PhysxSchema.PhysxRigidBodyAPI.Apply(
@@ -292,7 +306,7 @@ class Environment:
                     joint = UsdPhysics.FixedJoint(prim)
                     if not joint.GetBody0Rel().GetTargets():
                         joint.GetLocalPos0Attr().Set(
-                            Gf.Vec3f(*cfg["robot"]["base_position"])
+                            Gf.Vec3f(*(self.origin + cfg["robot"]["base_position"]))
                         )
                         # The world anchor must include the same yaw as FK.
                         # Otherwise physics rotates the base back to identity.
@@ -311,42 +325,45 @@ class Environment:
         if articulation_path is None:
             raise RuntimeError("Converted URDF has no articulation root.")
         self.robot = self.world.scene.add(
-            SingleArticulation(articulation_path, name="robot")
+            SingleArticulation(articulation_path, name=f"{self.name_prefix}robot")
         )
         fingers = [links["gripper_link"], links["moving_jaw_so101_v1_link"]]
         self.contacts = self.world.scene.add(
             RigidPrim(
-                "/World/cube",
-                name="cube_contacts",
+                f"{self.root}/cube",
+                name=f"{self.name_prefix}cube_contacts",
                 track_contact_forces=True,
                 contact_filter_prim_paths_expr=fingers,
                 max_contact_count=64,
                 reset_xform_properties=False,
             )
         )
-        background_light = UsdLux.DomeLight.Define(
-            stage, "/World/background_light"
-        )
-        background_intensity = self.visual_variation.get(
-            "background_intensity", 250.0
-        )
-        bg_cfg = self.visual_variation.get("background_color", {})
-        initial_background = bg_cfg.get("gray", [0.58, 0.59, 0.60])
-        background_light.CreateIntensityAttr(float(background_intensity) * self.brightness_scale)
-        background_light.CreateColorAttr(Gf.Vec3f(*initial_background))
-        self.background_light = background_light
+        if shared_lights is None:
+            background_light = UsdLux.DomeLight.Define(
+                stage, f"{self.root}/background_light"
+            )
+            background_intensity = self.visual_variation.get(
+                "background_intensity", 250.0
+            )
+            bg_cfg = self.visual_variation.get("background_color", {})
+            initial_background = bg_cfg.get("gray", [0.58, 0.59, 0.60])
+            background_light.CreateIntensityAttr(float(background_intensity) * self.brightness_scale)
+            background_light.CreateColorAttr(Gf.Vec3f(*initial_background))
+            self.background_light = background_light
 
-        light = UsdLux.DistantLight.Define(stage, "/World/key_light")
-        base_intensity = self.visual_variation.get("base_intensity", 1000.0)
-        base_light_color = self.visual_variation.get("light_color", {}).get(
-            "base", [0.72, 0.76, 0.82]
-        )
-        light.CreateIntensityAttr(float(base_intensity) * self.brightness_scale)
-        light.CreateColorAttr(Gf.Vec3f(*base_light_color))
-        # Broad direct light and stronger neutral dome fill soften shadow edges
-        # and lift the scanned background without losing table contact shadows.
-        light.CreateAngleAttr(float(self.visual_variation.get("shadow_angle_deg", 20.0)))
-        self.key_light = light
+            light = UsdLux.DistantLight.Define(stage, f"{self.root}/key_light")
+            base_intensity = self.visual_variation.get("base_intensity", 1000.0)
+            base_light_color = self.visual_variation.get("light_color", {}).get(
+                "base", [0.72, 0.76, 0.82]
+            )
+            light.CreateIntensityAttr(float(base_intensity) * self.brightness_scale)
+            light.CreateColorAttr(Gf.Vec3f(*base_light_color))
+            # Broad direct light and stronger neutral dome fill soften shadow edges
+            # and lift the scanned background without losing table contact shadows.
+            light.CreateAngleAttr(float(self.visual_variation.get("shadow_angle_deg", 20.0)))
+            self.key_light = light
+        else:
+            self.background_light, self.key_light = shared_lights
         self.cube_color_variations = cfg["cube"].get(
             "color_variation", {"red": cfg["cube"]["color"]}
         )
@@ -355,10 +372,10 @@ class Environment:
         self.cameras = {}
         for name in ("front", "wrist"):
             c = cfg["cameras"][name]
-            parent = "/World" if name == "front" else links[c["parent_link"]]
+            parent = self.root if name == "front" else links[c["parent_link"]]
             cam = Camera(
                 f"{parent}/{name}_camera",
-                name=f"{name}_camera",
+                name=f"{self.name_prefix}{name}_camera",
                 resolution=tuple(c.get("resolution", cfg["cameras"]["resolution"])),
             )
             cam.set_local_pose(
@@ -380,13 +397,23 @@ class Environment:
             )
             cam.set_clipping_range(0.005, 10.0)
             self.cameras[name] = cam
-        self.world.reset()
+        self.tracker = None
+        self.ticks = 0
+        self.clipped_actions = 0
+        if not defer_initialize:
+            self.world.reset()
+            self.initialize()
+
+    def initialize(self):
+        """Initialize views after every scene has been added to the shared world."""
+        from pxr import UsdGeom
+
         self.indices = np.array([self.robot.get_dof_index(name) for name in JOINTS])
         self._configure_drives()
         for name, cam in self.cameras.items():
             cam.initialize()
             cam.set_lens_aperture(0.0)
-            intrinsic = cfg["cameras"][name].get("intrinsic")
+            intrinsic = self.cfg["cameras"][name].get("intrinsic")
             if intrinsic:
                 # The source images are undistorted. Express their off-centre
                 # pinhole model directly as a USD camera filmback, avoiding a
@@ -402,9 +429,6 @@ class Environment:
                 lens.GetVerticalApertureOffsetAttr().Set(
                     focal * (intrinsic["cy"] - height / 2) / intrinsic["fy"]
                 )
-        self.tracker = None
-        self.ticks = 0
-        self.clipped_actions = 0
 
     def _configure_drives(self):
         if self.robot.num_dof != 6:
@@ -420,10 +444,22 @@ class Environment:
         )
 
     def reset(self, seed):
+        if self.root != "/World":
+            raise RuntimeError("Reset shared environments through ParallelEnvironments.")
+        self.world.reset()
+        self._reset_state(seed)
+        for _ in range(self.cfg["physics_hz"]):
+            self.world.step(render=False, update_fabric=True)
+        self._capture()
+        self._finish_reset()
+        return self.observe()
+
+    def _reset_state(self, seed):
+        """Reset this scene's objects without advancing or resetting the world."""
         from isaacsim.core.utils.types import ArticulationAction
         from pxr import Gf
 
-        self.world.reset()
+        self.tracker = None
         self._configure_drives()
         self.seed = int(seed)
         rng = np.random.default_rng(self.seed)
@@ -508,26 +544,26 @@ class Environment:
         )
         self.last_action = home.copy()
         self.cube.set_world_pose(
-            np.r_[xy, self.support_z + self.cfg["cube"]["size"] / 2],
+            self.origin + np.r_[xy, self.support_z + self.cfg["cube"]["size"] / 2],
             np.array([1.0, 0, 0, 0]),
         )
         self.cube.set_linear_velocity(np.zeros(3))
         self.cube.set_angular_velocity(np.zeros(3))
-        for _ in range(self.cfg["physics_hz"]):
-            self.world.step(render=False, update_fabric=True)
+        self.spawn_xy = xy.copy()
+
+    def _finish_reset(self):
         base_position, base_quat = self.robot.get_world_pose()
         expected_rotation = Rotation.from_euler(
             "z", self.cfg["robot"].get("base_yaw_rad", 0.0)
         )
         actual_rotation = Rotation.from_quat(np.asarray(base_quat)[[1, 2, 3, 0]])
         if (
-            np.linalg.norm(base_position - self.cfg["robot"]["base_position"]) > 0.002
+            np.linalg.norm(base_position - self.origin - self.cfg["robot"]["base_position"]) > 0.002
             or (expected_rotation.inv() * actual_rotation).magnitude() > 0.002
         ):
             raise RuntimeError("Physical robot base pose does not match IK configuration.")
-        self._capture()
-        self.initial_position = self.cube.get_world_pose()[0].copy()
-        if np.linalg.norm(self.initial_position[:2] - xy) > 0.002:
+        self.initial_position = self.cube.get_world_pose()[0].copy() - self.origin
+        if np.linalg.norm(self.initial_position[:2] - self.spawn_xy) > 0.002:
             raise RuntimeError(
                 "Cube moved during reset settling; inspect the home pose."
             )
@@ -539,17 +575,16 @@ class Environment:
             tuple(self.cfg["target"]["size"]),
         )
         self.ticks, self.clipped_actions = 0, 0
-        return self.observe()
 
     def project_camera_points(self, name, points):
         """Project through the calibrated, undistorted camera, including its centre."""
         intrinsic = self.cfg["cameras"][name].get("intrinsic")
         camera = self.cameras[name]
         if intrinsic is None:
-            return camera.get_image_coords_from_world_points(points)
+            return camera.get_image_coords_from_world_points(np.asarray(points) + self.origin)
         position, quaternion = camera.get_world_pose(camera_axes="usd")
         rotation = Rotation.from_quat(np.asarray(quaternion)[[1, 2, 3, 0]]).as_matrix()
-        local = (np.asarray(points) - position) @ rotation
+        local = (np.asarray(points) + self.origin - position) @ rotation
         # USD looks down -Z with +Y up; OpenCV looks down +Z with +Y down.
         local *= [1, -1, -1]
         return local[:, :2] / local[:, 2:] * [intrinsic["fx"], intrinsic["fy"]] + [
@@ -603,7 +638,7 @@ class Environment:
         )
         touches = (np.linalg.norm(force.reshape(2, 3), axis=1) > 1e-4).tolist()
         return {
-            "position": position,
+            "position": position - self.origin,
             "rotation": Rotation.from_quat(quat[[1, 2, 3, 0]]).as_matrix(),
             "linear_velocity": self.cube.get_linear_velocity(),
             "angular_velocity": self.cube.get_angular_velocity(),
@@ -613,7 +648,7 @@ class Environment:
             ),
         }
 
-    def step(self, joint_targets):
+    def _apply_action(self, joint_targets):
         from isaacsim.core.utils.types import ArticulationAction
 
         if self.tracker is None or self.done:
@@ -635,29 +670,33 @@ class Environment:
             ArticulationAction(joint_positions=action_safe, joint_indices=self.indices)
         )
         self.last_samples = []
+
+    def _physics_step(self):
+        before = self.world.current_time
+        self.world.step(render=False, update_fabric=True)
+        if abs(self.world.current_time - before - 1 / self.cfg["physics_hz"]) > 1e-7:
+            raise RuntimeError("Actual simulator time step differs from the protocol.")
+
+    def _record_sample(self):
+        self.ticks += 1
+        sample = self.privileged_state()
+        self.tracker.update(**sample, dt=1 / self.cfg["physics_hz"])
+        self.last_samples.append(
+            {
+                **{
+                    k: v.tolist() if isinstance(v, np.ndarray) else v
+                    for k, v in sample.items()
+                },
+                "tick": self.ticks,
+                "success": bool(self.tracker.success),
+            }
+        )
+
+    def step(self, joint_targets):
+        self._apply_action(joint_targets)
         for _ in range(self.cfg["physics_hz"] // self.cfg["control_hz"]):
-            before = self.world.current_time
-            self.world.step(render=False, update_fabric=True)
-            if (
-                abs(self.world.current_time - before - 1 / self.cfg["physics_hz"])
-                > 1e-7
-            ):
-                raise RuntimeError(
-                    "Actual simulator time step differs from the protocol."
-                )
-            self.ticks += 1
-            sample = self.privileged_state()
-            self.tracker.update(**sample, dt=1 / self.cfg["physics_hz"])
-            self.last_samples.append(
-                {
-                    **{
-                        k: v.tolist() if isinstance(v, np.ndarray) else v
-                        for k, v in sample.items()
-                    },
-                    "tick": self.ticks,
-                    "success": bool(self.tracker.success),
-                }
-            )
+            self._physics_step()
+            self._record_sample()
         self._capture(check_time=True)
         return self.observe(), self.done
 
@@ -679,5 +718,6 @@ class Environment:
         }
 
     def close(self):
-        self.world.stop()
-        self.world.clear_instance()
+        if self.owns_world:
+            self.world.stop()
+            self.world.clear_instance()
