@@ -1,0 +1,11 @@
+{
+  "source": "Procedural box primitives; no third-party scene assets",
+  "generator": "openreal2sim/simulation/maniskill/scripts/build_so101_tabletop.py",
+  "units": "metres",
+  "calibration": "PROVISIONAL, technical scene only",
+  "files_sha256": {
+    "table.glb": "5617fddf7e8e6d917b8234a24a825995ebc0a819031f455f2357e03875e6dfc0",
+    "cube.glb": "c7128f760d59144df5625b7e7391dbdd5c109864f1221e3f1eb7db06466da773",
+    "scene.json": "f7c2d9934c727df1b9c640099a9cb6a24ec234bdf03ddc7eed2f07b704ebf176"
+  }
+}

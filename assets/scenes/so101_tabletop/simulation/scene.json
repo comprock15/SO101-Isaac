@@ -1,0 +1,97 @@
+{
+  "background": {
+    "registered": "/app/assets/scenes/so101_tabletop/simulation/table.glb"
+  },
+  "camera": {
+    "width": 256,
+    "height": 256,
+    "fx": 220,
+    "fy": 220,
+    "cx": 128,
+    "cy": 128,
+    "camera_opencv_to_world": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "camera_position": [
+      0,
+      0,
+      0
+    ],
+    "camera_heading_wxyz": [
+      1,
+      0,
+      0,
+      0
+    ]
+  },
+  "objects": {
+    "1": {
+      "oid": 1,
+      "name": "qualification_cube",
+      "optimized": "/app/assets/scenes/so101_tabletop/simulation/cube.glb",
+      "object_center": [
+        0.2,
+        -0.12,
+        0.025
+      ],
+      "object_min": [
+        0.185,
+        -0.135,
+        0.01
+      ],
+      "object_max": [
+        0.215,
+        -0.105,
+        0.04
+      ]
+    }
+  },
+  "groundplane_in_sim": {
+    "point": [
+      0,
+      0,
+      0
+    ],
+    "normal": [
+      0,
+      0,
+      1
+    ]
+  },
+  "aabb": {
+    "scene_min": [
+      -0.27,
+      -0.35,
+      -0.04
+    ],
+    "scene_max": [
+      0.63,
+      0.35,
+      0.5
+    ]
+  },
+  "task_desc": "Technical SO-101 joint-control qualification; no pick-and-place task."
+}

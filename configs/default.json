@@ -1,0 +1,256 @@
+{
+  "physics_hz": 120,
+  "control_hz": 10,
+  "task": "Pick up the blue cube and place it on the red target panel.",
+  "scene": {
+    "scene_json": "assets/scenes/lerobot_table_07dec26_image/simulation_metric_cube40/scene.json"
+  },
+  "table": {
+    "center": [
+      -0.027853459119796753,
+      0.041536323726177216,
+      0.36
+    ],
+    "size": [
+      0.8088439702987671,
+      0.41964107751846313,
+      0.72
+    ],
+    "color": [
+      0.55,
+      0.44,
+      0.32
+    ]
+  },
+  "cube": {
+    "size": 0.04,
+    "mass": 0.03,
+    "xy_min": [
+      -0.024,
+      -0.014
+    ],
+    "xy_max": [
+      -0.004,
+      0.006
+    ],
+    "color": [
+      0.0256,
+      0.096,
+      0.512
+    ],
+    "default_color_name": "blue",
+    "color_variation": {
+      "red": [
+        0.8,
+        0.04,
+        0.03
+      ],
+      "green": [
+        0.04,
+        0.65,
+        0.08
+      ],
+      "blue": [
+        0.0256,
+        0.096,
+        0.512
+      ]
+    },
+    "roughness": 0.95
+  },
+  "target": {
+    "center_xy": [
+      0.137,
+      0.055
+    ],
+    "size": [
+      0.15,
+      0.15
+    ],
+    "color": [
+      0.512,
+      0.0256,
+      0.0192
+    ],
+    "task_label": "red target panel",
+    "roughness": 1.0
+  },
+  "visual_variation": {
+    "base_intensity": 350.0,
+    "light_intensity": [
+      325.0,
+      375.0
+    ],
+    "background_intensity": 1000.0,
+    "light_color": {
+      "base": [
+        1.0,
+        0.98,
+        0.95
+      ],
+      "variation_to": [
+        0.95,
+        0.98,
+        1.0
+      ]
+    },
+    "background_color": {
+      "gray": [
+        0.95,
+        0.95,
+        0.95
+      ],
+      "gray_beige": [
+        0.98,
+        0.96,
+        0.93
+      ],
+      "jitter": 0.005
+    },
+    "shadow_angle_deg": 20.0,
+    "brightness_scale": 0.5
+  },
+  "robot": {
+    "printed_color": [
+      0.72,
+      0.72,
+      0.72
+    ],
+    "base_position": [
+      -0.02,
+      0.228,
+      0.72
+    ],
+    "base_yaw_rad": -1.406034450169244,
+    "home_rad": [
+      0.035290174186229706,
+      -1.6939283609390259,
+      1.3625075817108154,
+      0.9896591901779175,
+      0.004603066481649876,
+      0.8
+    ],
+    "tool_link": "gripper_frame_link",
+    "tool_offset": [
+      -0.03,
+      0,
+      -0.005
+    ],
+    "open_rad": 0.8,
+    "closed_rad": -0.02,
+    "max_speed_rad_s": 1.0,
+    "stiffness": [
+      40.0,
+      60.0,
+      50.0,
+      25.0,
+      15.0,
+      20.0
+    ],
+    "damping": [
+      3.0,
+      4.0,
+      3.0,
+      2.0,
+      1.0,
+      1.5
+    ],
+    "effort_limit": [
+      3.0,
+      3.0,
+      3.0,
+      2.0,
+      2.0,
+      2.0
+    ],
+    "printed_roughness": 0.95
+  },
+  "contact": {
+    "static_friction": 1.2,
+    "dynamic_friction": 1.0,
+    "contact_offset": 0.001,
+    "rest_offset": 0.0
+  },
+  "cameras": {
+    "resolution": [
+      256,
+      256
+    ],
+    "front": {
+      "position": [
+        0.07994741562482155,
+        -0.4112402427995734,
+        1.2783603113964852
+      ],
+      "resolution": [
+        1280,
+        720
+      ],
+      "focal_length_m": 0.01641923579692841,
+      "orientation_wxyz": [
+        0.9262994606018479,
+        0.37670570119933944,
+        0.0,
+        -0.007881876213177152
+      ],
+      "intrinsic": {
+        "fx": 1002.940673828125,
+        "fy": 1001.8687133789062,
+        "cx": 634.4347534179688,
+        "cy": 348.2699279785156
+      }
+    },
+    "wrist": {
+      "parent_link": "gripper_link",
+      "position": [
+        0.006064711348559486,
+        0.07276403659280116,
+        0.006586245376054515
+      ],
+      "orientation_wxyz": [
+        0.9767006280259303,
+        -0.21196668785641726,
+        -0.023650063000920207,
+        -0.02380506191939291
+      ],
+      "focal_length_m": 0.017639291520910323,
+      "horizontal_aperture_m": 0.020955,
+      "resolution": [
+        640,
+        480
+      ],
+      "intrinsic": {
+        "fx": 538.7328357615178,
+        "fy": 540.1727274586513,
+        "cx": 330.99703722690947,
+        "cy": 236.93954980224316
+      }
+    },
+    "focal_length_m": 0.018,
+    "horizontal_aperture_m": 0.020955
+  },
+  "expert": {
+    "clearance": 0.06,
+    "grasp_z_offset": 0.0,
+    "place_clearance": 0.005,
+    "ik_tolerance_m": 0.003
+  },
+  "adapter": {
+    "scale_per_radian": [
+      62.3826456,
+      55.2690672,
+      58.9686702,
+      56.29522,
+      31.8387617,
+      45.7472731
+    ],
+    "offset": [
+      -2.58373207,
+      0.38151761,
+      10.2668475,
+      4.66321242,
+      0.0244200245,
+      0.07017546
+    ]
+  }
+}
