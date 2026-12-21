@@ -126,6 +126,57 @@ GPU 0**. For another host GPU, change `GPU_INDEX`, leaving CLI `--gpu 0` and
 for a manually launched container with a working X11/Wayland display and the
 required display mounts; the standard wrapper deliberately targets headless use.
 
+## Run a first task
+
+After the quickstart checks have passed, run a short scene preview and one expert
+episode. These commands create new output folders under `runs/`; choose different
+folder names if you already have results with these names.
+
+```bash
+export ACCEPT_EULA=Y
+export GPU_INDEX=0
+
+# Render the scene and save front/wrist camera frames.
+./scripts/run-local.sh scene --seed 0 --seconds 5 --output runs/preview
+
+# Run the built-in expert once, recording a diagnostic video.
+./scripts/run-local.sh evaluate --policy expert --output runs/expert-one --video
+
+# Check the recorded result and task-success metrics.
+./scripts/run-local.sh audit --run runs/expert-one
+```
+
+The preview writes `front.png` and `wrist.png`. An evaluation writes a
+`run.json`, per-episode traces and (with `--video`) diagnostic videos. The
+evaluator uses the fixed evaluation seed list; inspect `run.json` for the
+success count and rate. A run that reports execution errors or no valid success
+rate is an infrastructure failure, not a 0% policy result.
+
+## Record demonstrations
+
+Expert demonstrations use seeds starting at 10000. `--episodes` is the total
+number of episodes; collection saves successes and failures separately. Two
+parallel expert environments are supported, but throughput depends on the host.
+
+```bash
+./scripts/run-local.sh collect \
+  --policy expert --num-envs 2 --seed 10000 --episodes 100 \
+  --output runs/demos-100 --video
+
+# Export only completed successful episodes to a LeRobot dataset.
+./scripts/run-local.sh export \
+  --run runs/demos-100 --dataset runs/lerobot-demos-100
+
+# Read all exported frames back with the LeRobot loader.
+./scripts/run-local.sh check-dataset --dataset runs/lerobot-demos-100
+```
+
+Use a fresh destination for every collection and export. The export command
+rejects an existing dataset directory. To combine several collection runs, pass
+all their paths after `--run`; only completed successful episodes are included.
+See [Export successful episodes from several runs](#export-successful-episodes-from-several-runs)
+for the multi-run example.
+
 ## Local code and GPU selection
 
 `run-local.sh` uses the course image's tested simulator and policy environments,
