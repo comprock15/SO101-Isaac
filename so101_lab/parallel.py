@@ -126,7 +126,9 @@ def collect_parallel(pool, cfg, seeds, output):
             for index, job in enumerate(jobs):
                 env = pool.environments[index]
                 job["policy"] = Expert(env.ik, cfg)
-                job["policy"].reset(env.initial_position, observations[index]["state"])
+                job["policy"].reset(
+                    env.initial_position, observations[index]["state"], env.target_xy
+                )
                 job["observation"] = observations[index]
         except Exception as exc:
             for seed, job in zip(batch, jobs):

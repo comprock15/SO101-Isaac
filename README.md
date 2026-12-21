@@ -170,13 +170,30 @@ gravity and finger contact carry the cube. There is no attachment joint, suction
 parenting, or object teleportation during an episode. `reset` is the only place
 that sets cube poses directly.
 
-The registered table, 4 cm blue wooden cube, fixed 15×15 cm red target panel,
+The registered table, 4 cm blue wooden cube, 15×15 cm red target panel,
 robot mount position and yaw, front camera pose, joint gains, speed/effort
 limits, sampling bounds, and visual variation ranges are configured in
 [configs/default.json](configs/default.json). Geometry uses metres, seconds and
-radians. The small sampling rectangle is kinematically checked; its physical
-reachability remains an acceptance test. The expert can see the cube pose.
+radians. The wider sampling ranges have not yet been validated in physics.
+The expert can see the cube and target poses.
 SmolVLA only receives two RGB images, six measured joint angles and task text.
+
+At reset, cube centres are sampled in a 10×8 cm rectangle:
+X `[-0.064, 0.036]`, Y `[-0.044, 0.036]` metres. Target centres are sampled
+in a 6×8 cm rectangle: X `[0.107, 0.167]`, Y `[0.015, 0.095]` metres.
+These are local scene coordinates for both parallel slots. Entire objects stay
+at least 1 cm inside the tabletop, and sampled pairs are rejected if the cube
+footprint overlaps the target plus a 1 cm clearance. Orientations stay fixed.
+The target remains stationary within an episode. Each result records its actual
+`target_center_xy`; both the expert and independent audit use that position.
+With `layout.swap_probability=0.5`, roughly half the episodes exchange the two
+sampling regions: the cube starts in the panel's original region and the panel
+starts in the cube's original region. The same tabletop and clearance checks
+apply to both variants, and each episode records `layout_variant` (`default`
+or `swapped`). The run summary reports success rates separately in `per_layout`.
+Sampling is deterministic per seed. Set `layout.swap_probability=0` and remove
+both `target.xy_min` and `target.xy_max` to use the fixed `target.center_xy` instead. Previous run archives
+keep their own saved configuration and remain auditable.
 
 The default layout loads the textured 3D geometry in
 `assets/scenes/lerobot_table_07dec26_image/simulation_metric_cube40/scene.json`.
@@ -255,13 +272,82 @@ loader. Images are stored losslessly in the dataset; MP4s are optional diagnosti
 The original archive remains available in SI units. Exported state/actions use the
 checkpoint calibration described below, with provenance alongside the dataset.
 
+### Export successful episodes from several runs
+
+`export --run` accepts one or more collection directories. It combines only
+completed episodes in `successes/`; `pending/` and `failures/` are excluded.
+Interrupted runs are supported. Duplicate seeds or source directories and
+incompatible camera settings, control rates or joint adapters are rejected.
+Different home poses and object placement ranges may be combined.
+`course_provenance.json` retains all source run metadata and maps each exported
+episode to its source directory, seed, configuration and layout.
+
+For the three collected parts:
+
+```bash
+ACCEPT_EULA=Y ./scripts/export-demos.sh runs/lerobot-demos-three-parts
+```
+
+The destination must not exist. You can also select runs directly:
+
+```bash
+ACCEPT_EULA=Y ./scripts/run-local.sh export \
+  --run runs/demos-50-20261220-224141 \
+        runs/demos-parallel-20261220-231516 \
+        runs/demos-part3-20261220-235725 \
+  --dataset runs/lerobot-demos-three-parts
+```
+
 ## Evaluate the pretrained policy
+
+If the image's pinned PyTorch does not support the installed GPU (for example,
+RTX 5060 Ti / `sm_120`), set `SO101_POLICY_WORKSPACE` when using `run-local.sh`.
+It mounts that workspace's `.venv`, editable LeRobot source and standalone Python
+interpreter read-only, and runs the policy worker with its Python. Isaac Sim
+continues to use the container's simulator environment. The policy handshake
+records actual Torch, CUDA and LeRobot versions in the run metadata.
+
+```bash
+ACCEPT_EULA=Y \
+SO101_POLICY_WORKSPACE=/mnt/hdd_01/new_data/khoruzhaia_vi/lerobot-workspace \
+./scripts/run-local.sh evaluate --policy smolvla \
+  --policy-model runs/smolvla-89ep-20261221-022229/checkpoints/010000/pretrained_model \
+  --output "runs/smolvla-gpu-eval-$(date +%Y%m%d-%H%M%S)"
+```
 
 ```bash
 ./scripts/run-local.sh policy-smoke
 ./scripts/run-local.sh evaluate --policy smolvla --output runs/smolvla-eval --video
 ./scripts/run-local.sh audit --run runs/smolvla-eval
 ```
+
+### One video of all episodes
+
+After a run has finished, combine all completed episodes, including failures:
+
+```bash
+ACCEPT_EULA=Y ./scripts/run-local.sh montage \
+  --run runs/smolvla-gpu-eval-20261221-032126 \
+  --output runs/smolvla-all-episodes-x10.mp4 \
+  --speed 10
+```
+
+The video places front and wrist cameras side by side, with `episode #N` at the
+top left (numbering from 1), green `success` or red `fail` at the top right, and
+the original `seed #N` at the bottom left. Episodes follow the run's seed order,
+with successes and failures interleaved. `--run` accepts multiple directories;
+their episodes are appended in the supplied directory order.
+
+The default speedup is 10× at 30 output FPS, sampling frames from the accelerated
+timeline. Timing rounds up to the nearest output frame per episode. Options
+`--fps` and `--height` change output FPS and canvas height (default 720).
+Completed episodes with zero frames receive a half-second `No recorded frames`
+card. Incomplete `pending/` episodes are excluded. Camera images come from the
+original PNG archives; individual `diagnostic.mp4` files are not required.
+The JSON next to the MP4 maps episode numbers to runs, seeds, outcomes and video
+offsets. Existing output files are never overwritten.
+
+### Evaluate a local checkpoint
 
 To evaluate a locally fine-tuned checkpoint, select its `pretrained_model`
 directory. For the 20,000-step checkpoint created in the example above:
@@ -322,6 +408,16 @@ The script refuses to overwrite an existing output directory. Set `STEPS`,
 `BATCH_SIZE`, `NUM_WORKERS`, `SAVE_FREQ`, `LOG_FREQ`, or `DEVICE` to adjust the
 run; `SMOLVLA_BASE`, `LEROBOT_TRAIN_BIN`, and `DATASET_DIR` can override the
 machine-specific defaults. Additional `lerobot-train` options can be appended.
+Training stores its Hugging Face model cache, temporary files, Torch, Triton,
+and CUDA caches under `data/cache/lerobot-training/`. The large Arrow dataset
+cache uses `data/cache/lerobot-training-datasets/`. These are on the project
+volume rather than the system disk; the training dataset and checkpoints also
+remain under the project. Container-created caches are kept separate to avoid
+root-owned lock files when training as the host user.
+For multiprocessing sockets, `TMPDIR` uses the short alias
+`/tmp/so101-train-$UID`, which is a symlink to the project's training temporary
+directory on HDD. This avoids Linux's UNIX socket path length limit.
+Set `SO101_TMPDIR` to another short absolute alias if that name is already used.
 The current `runs/lerobot-demos` dataset contains 10 episodes, suitable for
 checking the training pipeline; use a larger set of successful, varied episodes
 for meaningful adaptation.
@@ -377,8 +473,10 @@ docker run --rm --entrypoint /opt/policy/bin/python so101-course:0.1 scripts/che
 ## Fixed evaluation protocol
 
 The 20 evaluation seeds are committed in `so101_lab/config.py`. Each reset samples
-the cube's XY position uniformly within the configured rectangle. Cube orientation
-and target remain fixed. Each episode has a 30-second simulation-time limit.
+the cube and target XY positions from the configured rectangles, rejecting
+overlapping placements. Object orientations remain fixed. Changing these ranges
+changes the evaluation distribution; earlier success rates describe the earlier
+saved configuration. Each episode has a 30-second simulation-time limit.
 A success requires all of the following in this order:
 
 1. The cube centre rises at least 0.02 m above its settled initial height.

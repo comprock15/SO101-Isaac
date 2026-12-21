@@ -2,6 +2,9 @@
   "physics_hz": 120,
   "control_hz": 10,
   "task": "Pick up the blue cube and place it on the red target panel.",
+  "layout": {
+    "swap_probability": 0.5
+  },
   "scene": {
     "scene_json": "assets/scenes/lerobot_table_07dec26_image/simulation_metric_cube40/scene.json"
   },
@@ -26,12 +29,12 @@
     "size": 0.04,
     "mass": 0.03,
     "xy_min": [
-      -0.024,
-      -0.014
+      -0.064,
+      -0.044
     ],
     "xy_max": [
-      -0.004,
-      0.006
+      0.036,
+      0.036
     ],
     "color": [
       0.0256,
@@ -63,6 +66,9 @@
       0.137,
       0.055
     ],
+    "xy_min": [0.107, 0.015],
+    "xy_max": [0.167, 0.095],
+    "spawn_clearance_m": 0.01,
     "size": [
       0.15,
       0.15

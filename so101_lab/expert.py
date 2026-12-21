@@ -7,12 +7,13 @@ class Expert:
     def __init__(self, kinematics, cfg):
         self.ik, self.cfg = kinematics, cfg
 
-    def reset(self, cube_position, state):
+    def reset(self, cube_position, state, target_xy=None):
         c = self.cfg
         source = np.array(cube_position, dtype=float)
         source[2] += c["expert"]["grasp_z_offset"]
         target = np.r_[
-            c["target"]["center_xy"], source[2] + c["expert"]["place_clearance"]
+            c["target"]["center_xy"] if target_xy is None else target_xy,
+            source[2] + c["expert"]["place_clearance"]
         ]
         above_source, above_target = source.copy(), target.copy()
         above_source[2] += c["expert"]["clearance"]

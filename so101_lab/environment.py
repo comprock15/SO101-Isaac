@@ -215,7 +215,7 @@ class Environment:
             for name in ("cube", "target")
         }
         # The target is a visual marking; its top is flush with the support surface.
-        self.world.scene.add(
+        self.target = self.world.scene.add(
             VisualCuboid(
                 f"{self.root}/target",
                 name=f"{self.name_prefix}target",
@@ -463,7 +463,13 @@ class Environment:
         self._configure_drives()
         self.seed = int(seed)
         rng = np.random.default_rng(self.seed)
-        xy = rng.uniform(self.cfg["cube"]["xy_min"], self.cfg["cube"]["xy_max"])
+        from .layout import sample_layout
+
+        xy, self.target_xy, swapped = sample_layout(self.cfg, rng, return_swapped=True)
+        self.layout_variant = "swapped" if swapped else "default"
+        self.target.set_world_pose(
+            self.origin + np.r_[self.target_xy, self.support_z + 0.0001]
+        )
         color_names = list(self.cube_color_variations)
         color_index = (self.seed - 10000) % len(color_names)
         color_name = (
@@ -569,7 +575,7 @@ class Environment:
             )
         self.tracker = SuccessTracker(
             float(self.initial_position[2]),
-            tuple(self.cfg["target"]["center_xy"]),
+            tuple(self.target_xy),
             self.support_z,
             self.cfg["cube"]["size"],
             tuple(self.cfg["target"]["size"]),
@@ -714,6 +720,8 @@ class Environment:
             "visual_variation": self.variation,
             "sim_time_s": self.ticks / self.cfg["physics_hz"],
             "initial_position": self.initial_position.tolist(),
+            "target_center_xy": self.target_xy.tolist(),
+            "layout_variant": self.layout_variant,
             "clipped_actions": self.clipped_actions,
         }
 

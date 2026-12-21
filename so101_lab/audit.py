@@ -34,6 +34,22 @@ def audit(run, vram_budget_mib=None):
         if result.get("error"):
             raise AssertionError(f"Execution error in seed {result['seed']}")
         seen.append(result["seed"])
+        target_xy = result.get("target_center_xy", cfg["target"]["center_xy"])
+        if "xy_min" in cfg["target"] or cfg.get("layout", {}).get("swap_probability", 0) > 0:
+            from .layout import sample_layout
+
+            expected_cube, expected_target, swapped = sample_layout(
+                cfg, np.random.default_rng(result["seed"]), return_swapped=True
+            )
+            if cfg.get("layout", {}).get("swap_probability", 0) > 0:
+                assert result.get("layout_variant") == ("swapped" if swapped else "default"), (
+                    "Layout variant differs from the seeded layout"
+                )
+            assert "target_center_xy" in result, "Missing sampled target position"
+            np.testing.assert_allclose(target_xy, expected_target, atol=1e-8, rtol=0)
+            assert np.linalg.norm(np.asarray(result["initial_position"][:2]) - expected_cube) <= 0.002, (
+                "Settled cube position differs from the seeded layout"
+            )
         if metadata["mode"] == "evaluate-colors":
             colors = list(cfg["cube"].get("color_variation", {}))
             expected_color = colors[(result["seed"] - COLOR_EVAL_SEEDS[0]) % len(colors)]
@@ -43,7 +59,7 @@ def audit(run, vram_budget_mib=None):
             )
         tracker = SuccessTracker(
             result["initial_position"][2],
-            tuple(cfg["target"]["center_xy"]),
+            tuple(target_xy),
             support,
             cfg["cube"]["size"],
             tuple(cfg["target"]["size"]),

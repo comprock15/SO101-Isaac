@@ -58,6 +58,9 @@ def load_config(path=None):
     for lo, hi in zip(cfg["cube"]["xy_min"], cfg["cube"]["xy_max"]):
         if lo >= hi:
             raise ValueError("Cube sampling bounds must have positive area.")
+    from .layout import layout_bounds
+
+    layout_bounds(cfg)
     if cfg["physics_hz"] < 120 or cfg["robot"]["max_speed_rad_s"] <= 0:
         raise ValueError(
             "Use at least 120 Hz physics and a positive joint speed limit."

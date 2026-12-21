@@ -88,12 +88,22 @@ def parser():
             s.add_argument("--device", default="cuda:0")
     for command in ("export", "check-dataset", "video", "audit"):
         s = subs.add_parser(command)
-        s.add_argument("--run", type=Path, required=command != "check-dataset")
+        if command == "export":
+            s.add_argument("--run", type=Path, nargs="+", required=True,
+                           help="One or more collection runs; only successful episodes are exported")
+        else:
+            s.add_argument("--run", type=Path, required=command != "check-dataset")
         if command == "audit":
             s.add_argument("--vram-budget-mib", type=float, default=None)
         if command in ("export", "check-dataset"):
             s.add_argument("--dataset", type=Path, required=True)
             s.add_argument("--repo-id", default="local/so101-pick-place")
+    s = subs.add_parser("montage", help="One annotated, accelerated video of all completed episodes")
+    s.add_argument("--run", type=Path, nargs="+", required=True)
+    s.add_argument("--output", type=Path, required=True)
+    s.add_argument("--speed", type=float, default=10.0)
+    s.add_argument("--fps", type=int, default=30)
+    s.add_argument("--height", type=int, default=720)
     subs.add_parser("test")
     return p
 
@@ -151,18 +161,17 @@ def check_kinematics(args, cfg):
     from .kinematics import Kinematics
     from .expert import Expert
     from .assets import robot_urdf
+    from .layout import sample_layout
 
     ik = Kinematics(robot_urdf(args.data), cfg)
     support = cfg["table"]["center"][2] + cfg["table"]["size"][2] / 2
     worst_jump = 0.0
     max_duration = 0.0
     for seed in EVAL_SEEDS:
-        xy = np.random.default_rng(seed).uniform(
-            cfg["cube"]["xy_min"], cfg["cube"]["xy_max"]
-        )
+        xy, target_xy = sample_layout(cfg, np.random.default_rng(seed))
         expert = Expert(ik, cfg)
         previous = np.array(cfg["robot"]["home_rad"])
-        expert.reset(np.r_[xy, support + cfg["cube"]["size"] / 2], previous)
+        expert.reset(np.r_[xy, support + cfg["cube"]["size"] / 2], previous, target_xy)
         for step in range(300):
             q = expert.action({})
             worst_jump = max(worst_jump, float(abs(q - previous).max()))
@@ -190,6 +199,12 @@ def main(argv=None):
         import pytest
 
         return pytest.main([str(ROOT / "tests"), "-q"])
+    if args.command == "montage":
+        from .montage import montage
+
+        print(json.dumps(montage(args.run, args.output, speed=args.speed,
+                                 fps=args.fps, height=args.height), indent=2))
+        return 0
     if args.command in ("export", "check-dataset", "video"):
         from . import dataset
 
@@ -324,7 +339,7 @@ def main(argv=None):
                 cube_points = cube_corners(
                     first_position, np.eye(3), cfg["cube"]["size"]
                 )
-                target_xy = np.array(cfg["target"]["center_xy"])
+                target_xy = env.target_xy.copy()
                 half = np.array(cfg["target"]["size"]) / 2
                 target_points = np.array(
                     [
@@ -396,6 +411,7 @@ def main(argv=None):
                         for name, cam in env.cameras.items()
                     },
                     "initial_position": first_position.tolist(),
+                    "target_center_xy": env.target_xy.tolist(),
                     "config": cfg,
                 }
                 (args.output / "checks.json").write_text(

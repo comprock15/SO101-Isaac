@@ -80,7 +80,7 @@ def _serial_episodes(env, cfg, args, policy, output, seeds):
         try:
             obs = env.reset(seed)
             if args.policy == "expert":
-                policy.reset(env.initial_position, obs["state"])
+                policy.reset(env.initial_position, obs["state"], getattr(env, "target_xy", None))
             else:
                 policy.reset(seed)
             done = False
@@ -230,6 +230,15 @@ def run(env, cfg, args, lock):
         }
         successes = sum(r["success"] for r in results)
         meta["successful_episodes_per_minute"] = successes * 60 / elapsed
+        meta["per_layout"] = {}
+        for variant in sorted({r.get("layout_variant", "unavailable") for r in results}):
+            subset = [r for r in results if r.get("layout_variant", "unavailable") == variant]
+            passed = sum(bool(r["success"]) for r in subset)
+            meta["per_layout"][variant] = {
+                "episodes": len(subset),
+                "successes": passed,
+                "success_rate": passed / len(subset) if not any(r.get("error") for r in subset) else None,
+            }
         complete = (
             len(results) == len(seeds)
             and not any(r.get("error") for r in results)
@@ -291,6 +300,7 @@ def run(env, cfg, args, lock):
                     "denominator",
                     "success_rate",
                     "expert_acceptance",
+                    "per_layout",
                 )
             }
         )

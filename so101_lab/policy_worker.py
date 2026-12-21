@@ -1,6 +1,7 @@
 """Run in the locked LeRobot environment, never in Isaac Sim's Python process."""
 
 import argparse
+import importlib.metadata
 import json
 from pathlib import Path
 import socket
@@ -25,7 +26,27 @@ class SmolPolicy:
             raise FileNotFoundError(
                 f"Policy checkpoint must contain config.json and model.safetensors: {path}"
             )
-        config = PreTrainedConfig.from_pretrained(path, local_files_only=True)
+        # Newer LeRobot trainers save additional configuration metadata. The
+        # pinned inference runtime predates these fields; preserve the original
+        # checkpoint and omit only these known additions when unsupported.
+        from dataclasses import fields
+        from tempfile import TemporaryDirectory
+        from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
+
+        payload = json.loads((path / "config.json").read_text())
+        supported = {field.name for field in fields(SmolVLAConfig)}
+        omitted = {"dtype", "optimizer_fused", "pretrained_revision"} - supported
+        omitted &= payload.keys()
+        if omitted:
+            if payload.get("dtype") not in (None, "float32"):
+                raise ValueError("The pinned inference runtime supports float32 checkpoints only.")
+            with TemporaryDirectory(prefix="so101-config-") as temporary:
+                cleaned = {key: value for key, value in payload.items() if key not in omitted}
+                (Path(temporary) / "config.json").write_text(json.dumps(cleaned))
+                config = PreTrainedConfig.from_pretrained(temporary, local_files_only=True)
+            print(f"Inference compatibility: omitted newer config fields {sorted(omitted)}", flush=True)
+        else:
+            config = PreTrainedConfig.from_pretrained(path, local_files_only=True)
         config.device = device
         config.vlm_model_name = str(data_dir / "vlm")
         # All VLM weights are already in the fine-tuned policy. Avoid a second download.
@@ -103,6 +124,9 @@ def main():
                 chunk_size=policy.policy.config.chunk_size,
                 action_steps=policy.policy.config.n_action_steps,
                 control_hz=10,
+                torch_version=policy.torch.__version__,
+                cuda_version=policy.torch.version.cuda or "none",
+                lerobot_version=importlib.metadata.version("lerobot"),
             )
             while True:
                 try:
